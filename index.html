@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Editor de Vídeo com Corte</title>
+<style>
+  body { font-family: Arial, sans-serif; background:#222; color:#fff; padding:20px; }
+  h1 { text-align: center; margin-bottom: 10px; }
+  input[type="file"], button { margin: 10px 0; padding:10px; font-size:1em; width: 100%; box-sizing: border-box; }
+  #videoPreview, #videoFinal { display:block; max-width:100%; margin:10px auto; background:#000; }
+  #canvas { display:none; }
+  #controls { max-width: 800px; margin: 20px auto; display:flex; flex-direction:column; gap:15px; }
+  .effect-buttons { display:flex; gap:10px; flex-wrap:wrap; }
+  #downloadLink { display:none; margin: 20px auto; padding:15px; background:#4CAF50; color:#fff; text-decoration:none; border-radius:8px; font-size:1.2em; max-width:300px; text-align:center; }
+</style>
+</head>
+<body>
+
+<h1>Editor de Vídeo + Corte Automático</h1>
+
+<!-- Upload -->
+<input type="file" id="videoInput" accept="video/*" />
+<video id="videoPreview" controls></video>
+<canvas id="canvas" width="640" height="360"></canvas>
+
+<div id="controls">
+  <button id="btnCriarTrecho">Criar trecho até 50s</button>
+  <button id="btnRender">Renderizar vídeo cortado</button>
+  <div class="effect-buttons">
+    <button id="effectBW">Preto e Branco</button>
+    <button id="effectSepia">Sépia</button>
+    <button id="effectInvert">Invert</button>
+    <button id="effectClear">Remover Efeitos</button>
+  </div>
+  <div>
+    <h3>Status dos efeitos</h3>
+    <p>Preto e Branco: <span id="statusBW">Desativado</span></p>
+    <p>Sépia: <span id="statusSepia">Desativado</span></p>
+    <p>Invert: <span id="statusInvert">Desativado</span></p>
+  </div>
+</div>
+
+<h2>Prévia do vídeo cortado:</h2>
+<video id="videoFinal" controls></video>
+<a id="downloadLink" href="#" download="video_cortado.webm">Baixar vídeo</a>
+
+<script>
+const inputVideo = document.getElementById('videoInput');
+const videoPreview = document.getElementById('videoPreview');
+const videoFinal = document.getElementById('videoFinal');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+const btnCriarTrecho = document.getElementById('btnCriarTrecho');
+const btnRender = document.getElementById('btnRender');
+
+const statusBW = document.getElementById('statusBW');
+const statusSepia = document.getElementById('statusSepia');
+const statusInvert = document.getElementById('statusInvert');
+
+let efeitosAtivos = { grayscale: false, sepia: false, invert: false };
+let arquivoVideo = null;
+let trechoBlob = null;
+
+// Reseta vídeo carregado
+function resetarVideos() {
+  if (videoPreview.src) { URL.revokeObjectURL(videoPreview.src); }
+  if (videoFinal.src) { URL.revokeObjectURL(videoFinal.src); }
+
+  videoPreview.src = "";
+  videoFinal.src = "";
+  videoPreview.load();
+  videoFinal.load();
+
+  trechoBlob = null;
+  document.getElementById('downloadLink').style.display = 'none';
+}
+
+// Carregando vídeo
+inputVideo.onchange = () => {
+  resetarVideos();
+  const arquivo = inputVideo.files[0];
+  if (!arquivo) return;
+  const url = URL.createObjectURL(arquivo);
+  videoPreview.src = url;
+  arquivoVideo = arquivo;
+};
+
+// Efeitos
+document.getElementById('effectBW').onclick = () => {
+  efeitosAtivos = { grayscale: true, sepia: false, invert: false };
+  atualizarStatus();
+};
+document.getElementById('effectSepia').onclick = () => {
+  efeitosAtivos = { grayscale: false, sepia: true, invert: false };
+  atualizarStatus();
+};
+document.getElementById('effectInvert').onclick = () => {
+  efeitosAtivos = { grayscale: false, sepia: false, invert: true };
+  atualizarStatus();
+};
+document.getElementById('effectClear').onclick = () => {
+  efeitosAtivos = { grayscale: false, sepia: false, invert: false };
+  atualizarStatus();
+};
+function atualizarStatus() {
+  statusBW.innerText = efeitosAtivos.grayscale ? 'Ativado' : 'Desativado';
+  statusSepia.innerText= efeitosAtivos.sepia ? 'Ativado' : 'Desativado';
+  statusInvert.innerText= efeitosAtivos.invert ? 'Ativado' : 'Desativado';
+}
+
+// Criar trecho até 50 segundos
+document.getElementById('btnCriarTrecho').onclick = async () => {
+  if (!arquivoVideo) { alert('Carregue um vídeo primeiro!'); return; }
+  const url = URL.createObjectURL(arquivoVideo);
+  const tempVideo = document.createElement('video');
+  tempVideo.src = url;
+  await new Promise(r => { tempVideo.onloadedmetadata = r; });
+
+  const duracao = tempVideo.duration;
+  const fim = duracao > 50 ? 50 : duracao;
+  await criarTrecho(0, fim);
+};
+
+// Criar o trecho
+async function criarTrecho(start, end) {
+  const url = URL.createObjectURL(arquivoVideo);
+  const vid = document.createElement('video');
+  vid.src = url;
+
+  await new Promise(r => { vid.onloadedmetadata = r; });
+  if (end > vid.duration) end = vid.duration;
+
+  // Posicionar no início do trecho
+  await new Promise(r => {
+    vid.currentTime = start;
+    vid.onseeked = r;
+  });
+
+  // Preparar MediaRecorder
+  const stream = canvas.captureStream(30);
+  const chunks = [];
+  const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+  recorder.ondataavailable = e => { chunks.push(e.data); };
+  recorder.onstop = () => {
+    trechoBlob = new Blob(chunks, { type: 'video/webm' });
+    const urlFinal = URL.createObjectURL(trechoBlob);
+    // Atualizar vídeos
+    videoFinal.src = urlFinal;
+    document.getElementById('downloadLink').href = urlFinal;
+    document.getElementById('downloadLink').style.display = 'block';
+  };
+  recorder.start();
+
+  // Desenhar quadro a quadro
+  const draw = () => {
+    if (vid.currentTime >= end || vid.paused || vid.ended) {
+      recorder.stop();
+      return;
+    }
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.filter = '';
+    if (efeitosAtivos.grayscale) ctx.filter += ' grayscale(100%)';
+    if (efeitosAtivos.sepia) ctx.filter += ' sepia(100%)';
+    if (efeitosAtivos.invert) ctx.filter += ' invert(100%)';
+
+    ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+    requestAnimationFrame(draw);
+  };
+
+  // Iniciar no início do trecho
+  await new Promise(r => {
+    vid.currentTime = start;
+    vid.onseeked = () => {
+      vid.play();
+      draw();
+      r();
+    };
+  });
+}
+
+// Renderizar vídeo cortado
+document.getElementById('btnRender').onclick = () => {
+  if (!trechoBlob) { alert('Crie o trecho primeiro!'); return; }
+  const url = URL.createObjectURL(trechoBlob);
+  videoFinal.src = url;
+  document.getElementById('downloadLink').href = url;
+  document.getElementById('downloadLink').style.display = 'block';
+};
+</script>
+
+</body>
+</html>
